@@ -2,6 +2,11 @@
 
 All notable changes to this project are documented in this file.
 
+## [3.1.2] - 2026-11-29
+
+### Fixed
+- The lifetime energy sensor stays unknown until the first status packet. Publishing `0` after a restart made the utility meter count the whole charger counter as new consumption.
+
 ## [3.1.1] - 2026-10-24
 
 ### Fixed

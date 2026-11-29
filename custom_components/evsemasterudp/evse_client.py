@@ -89,8 +89,10 @@ class EVSEClient:
                 if evse.config.schedule_known
                 else {}
             ),
-            # Lifetime energy counter (for TOTAL_INCREASING sensor)
-            "total_kwh": 0.0,
+            # Lifetime energy counter (for TOTAL_INCREASING sensor).
+            # None until the first status packet: a restart must not publish 0,
+            # or the utility meter counts the whole counter as new consumption.
+            "total_kwh": None,
             "charge_kwh": 0.0,
             "charge_id": "",
             "start_date": None,

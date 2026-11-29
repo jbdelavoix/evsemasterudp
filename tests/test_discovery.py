@@ -40,16 +40,16 @@ async def run_discovery(timeout: float) -> int:
                 break
             await asyncio.sleep(min(1.0, remaining))
 
-            for device_id, info in list(communicator.discovered_devices.items()):
-                if device_id in seen:
+            for serial, evse in list(communicator.evses.items()):
+                if serial in seen:
                     continue
-                seen.add(device_id)
-                print(f"IP        : {info.get('ip')}")
-                print(f"Port      : {info.get('port')}")
-                print(f"Serial    : {device_id}")
-                print(f"Brand     : {info.get('brand')}")
-                print(f"Model     : {info.get('model')}")
-                print(f"Type      : {info.get('type')}")
+                seen.add(serial)
+                info = evse.info
+                print(f"IP        : {info.ip}")
+                print(f"Port      : {info.port}")
+                print(f"Serial    : {serial}")
+                print(f"Brand     : {info.brand}")
+                print(f"Model     : {info.model}")
                 print()
     finally:
         await communicator.stop()

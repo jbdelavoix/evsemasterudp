@@ -43,10 +43,14 @@ async def test_datagram_packing():
     from protocol.datagrams import RequestLogin
 
     login = RequestLogin()
-    login.serial = "1368844619649410"
-    login.password = "123456"
+    serial = "1368844619649410"
+    password = "123456"
+    login.set_device_serial(serial)
+    login.set_device_password(password)
     packed = login.pack()
     print(f"  Encoded {len(packed)} bytes: {packed.hex()}")
+    if serial.lower() not in packed.hex() or password.encode() not in packed:
+        return False, "serial or password missing from packed datagram"
     return True, None
 
 
