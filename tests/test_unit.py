@@ -329,8 +329,75 @@ class TestSystemTime(unittest.TestCase):
         self.assertEqual(ts, 1790956085)
         china = datetime.fromtimestamp(ts, EM_TZ)
         self.assertEqual((china.hour, china.minute, china.second), (23, 48, 5))
-        decoded = em_timestamp_to_local(ts)
+        decoded = em_timestamp_to_local(ts, tz=timezone(timedelta(hours=2)))
         self.assertEqual((decoded.hour, decoded.minute, decoded.second), (23, 48, 5))
+
+    def test_dst_keeps_the_wall_time_of_the_given_zone(self):
+        from datetime import datetime, timezone
+        from zoneinfo import ZoneInfo
+        from protocol.em_time import date_to_em_timestamp, EM_TZ
+
+        paris = ZoneInfo("Europe/Paris")
+        for dt in (
+            datetime(2026, 1, 15, 8, 0, tzinfo=paris),
+            datetime(2026, 7, 15, 8, 0, tzinfo=paris),
+        ):
+            china = datetime.fromtimestamp(date_to_em_timestamp(dt, tz=paris), EM_TZ)
+            self.assertEqual((china.hour, china.minute), (8, 0))
+
+        # 01:30 UTC on the spring change is 02:30 in Paris, an hour that does
+        # not exist. The charger clock must show 03:30, the time after the jump.
+        gap = datetime(2026, 3, 29, 1, 30, tzinfo=timezone.utc)
+        china = datetime.fromtimestamp(date_to_em_timestamp(gap, tz=paris), EM_TZ)
+        self.assertEqual((china.hour, china.minute), (3, 30))
+
+    def test_next_dst_transition_is_only_the_clock_change(self):
+        from datetime import datetime, timedelta, timezone
+        from zoneinfo import ZoneInfo
+        from protocol.em_time import next_dst_transition
+
+        paris = ZoneInfo("Europe/Paris")
+        when = next_dst_transition(paris, datetime(2026, 11, 30, tzinfo=timezone.utc))
+        self.assertIsNotNone(when)
+        before = (when - timedelta(seconds=1)).astimezone(paris)
+        after = when.astimezone(paris)
+        self.assertNotEqual(before.utcoffset(), after.utcoffset())
+        self.assertGreater(after.utcoffset(), before.utcoffset())
+        self.assertLess(
+            abs((when - datetime(2027, 3, 28, 1, 0, tzinfo=timezone.utc)).total_seconds()),
+            2,
+        )
+        self.assertIsNone(
+            next_dst_transition(timezone.utc, datetime(2026, 11, 30, tzinfo=timezone.utc))
+        )
+
+
+class TestChargeRecordAck(unittest.TestCase):
+    def test_ack_uses_the_raw_charge_id(self):
+        from protocol.datagrams import (
+            ChargeRecordAck,
+            CurrentChargeRecord,
+            UploadLocalChargeRecord,
+            UploadLocalChargeRecordResponse,
+        )
+
+        raw_id = b"20261129235900\x00\x00"
+        buffer = bytearray(97)
+        buffer[33:49] = raw_id
+        record = CurrentChargeRecord()
+        record.unpack_payload(bytes(buffer))
+        self.assertEqual(record.charge_id_raw, raw_id)
+        ack = ChargeRecordAck()
+        ack.charge_id_raw = record.charge_id_raw
+        self.assertEqual(ack.COMMAND, 0x8009)
+        self.assertEqual(ack.pack_payload(), bytes([1]) + raw_id + bytes([1]))
+
+        replay = UploadLocalChargeRecord()
+        replay.unpack_payload(bytes(buffer))
+        response = UploadLocalChargeRecordResponse()
+        response.charge_id_raw = replay.charge_id_raw
+        self.assertEqual(response.COMMAND, 0x800A)
+        self.assertEqual(response.pack_payload(), ack.pack_payload())
 
 
 class TestOutputElectricity(unittest.TestCase):

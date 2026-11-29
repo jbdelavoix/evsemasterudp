@@ -6,12 +6,12 @@ from .datagram import Datagram
 from .datagrams import (
     RequestLogin, LoginConfirm, PasswordErrorResponse,
     Heading, HeadingResponse, SingleACStatus, SingleACStatusResponse,
-    CurrentChargeRecord, RequestChargeStatusRecord, ChargeStart, ChargeStop
+    CurrentChargeRecord, ChargeRecordAck, ChargeStart, ChargeStop
 )
 
 __all__ = [
     'Communicator', 'EVSE', 'get_communicator', 'Datagram',
     'RequestLogin', 'LoginConfirm', 'PasswordErrorResponse',
     'Heading', 'HeadingResponse', 'SingleACStatus', 'SingleACStatusResponse', 
-    'CurrentChargeRecord', 'RequestChargeStatusRecord', 'ChargeStart', 'ChargeStop'
+    'CurrentChargeRecord', 'ChargeRecordAck', 'ChargeStart', 'ChargeStop'
 ]

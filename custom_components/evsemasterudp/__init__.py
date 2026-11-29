@@ -14,9 +14,12 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
+from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.util import dt as dt_util
 
 from .evse_client import get_evse_client, EVSEClient
+from .protocol.em_time import next_dst_transition
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,6 +86,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     _LOGGER.info(f"Configuring EVSE {serial} on port {port}")
 
     client = get_evse_client(port)
+    client.set_time_zone(dt_util.get_default_time_zone())
+    if serial:
+        client.communicator.startup_clock_sync.add(serial)
 
     if not client.running:
         try:
@@ -131,6 +137,34 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     callback_name = f"coordinator_{entry.entry_id}"
     client.add_callback(callback_name, _on_evse_event)
 
+    clock_sync: dict[str, object] = {"unsub": None}
+
+    def _cancel_clock() -> None:
+        unsub = clock_sync["unsub"]
+        clock_sync["unsub"] = None
+        if callable(unsub):
+            unsub()
+
+    def _arm_dst_sync() -> None:
+        """Write the charger clock once, a few seconds after the next DST change."""
+        _cancel_clock()
+        when = next_dst_transition(dt_util.get_default_time_zone(), dt_util.utcnow())
+        if when is None:
+            return
+
+        async def _async_sync_after_dst(_now) -> None:
+            clock_sync["unsub"] = None
+            evse = client.communicator.get_evse(serial) if serial else None
+            if evse is not None and evse.is_logged_in():
+                await client.sync_time(serial)
+            _arm_dst_sync()
+
+        clock_sync["unsub"] = async_track_point_in_utc_time(
+            hass, _async_sync_after_dst, when + timedelta(seconds=5)
+        )
+
+    _arm_dst_sync()
+
     hass.data.setdefault(DOMAIN, {})
     hass.data[DOMAIN][entry.entry_id] = {
         "coordinator": coordinator,
@@ -140,6 +174,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         "base_name": entry.data.get("name") or "EVSEMaster",
         "callback_name": callback_name,
         "entry": entry,
+        "unsub_clock": _cancel_clock,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
@@ -153,6 +188,9 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     if unload_ok:
         data = hass.data[DOMAIN].pop(entry.entry_id)
+        unsub_clock = data.get("unsub_clock")
+        if unsub_clock:
+            unsub_clock()
         client = data["client"]
         client.remove_callback(data["callback_name"])
 

@@ -12,7 +12,8 @@ from .datagram import Datagram, parse_datagrams
 from .datagrams import (
     RequestLogin, LoginConfirm, PasswordErrorResponse,
     Heading, HeadingResponse, SingleACStatus, SingleACStatusResponse,
-    CurrentChargeRecord, ChargeStart, ChargeStop,
+    CurrentChargeRecord, ChargeRecordAck, ChargeStart, ChargeStop,
+    UploadLocalChargeRecord, UploadLocalChargeRecordResponse,
     SetAndGetOutputElectricity, SetAndGetOutputElectricityResponse,
     Login, LoginResponse, SingleACChargingStatusPublicAuto, SingleACChargingStatusResponse,
     GetVersion, GetVersionResponse, SetAndGetSystemTime, SetAndGetSystemTimeResponse,
@@ -129,6 +130,7 @@ class EVSE:
         self.last_login_ok_at: Optional[datetime] = None
         self._last_login_attempt: Optional[datetime] = None
         self.password: Optional[str] = None
+        self.clock_tz = None
         self._logged_in = False
         self._response_waiters: List[tuple] = []  # (set[command], Future)
         self._schedule_lock = asyncio.Lock()
@@ -289,6 +291,9 @@ class EVSE:
     async def _post_login_setup(self) -> None:
         """Keepalive + config fetch after auth (background)."""
         try:
+            if self.info.serial in self.communicator.startup_clock_sync:
+                self.communicator.startup_clock_sync.discard(self.info.serial)
+                await self.sync_time()
             await self.send_keepalive()
             await self._fetch_device_info()
         except Exception as e:
@@ -741,7 +746,7 @@ class EVSE:
             sync.set_device_serial(self.info.serial)
             sync.set_device_password(self.password)
             sync.action = 1
-            sync.timestamp = date_to_em_timestamp()
+            sync.timestamp = date_to_em_timestamp(tz=self.clock_tz)
             await self.send_datagram(sync)
             response = await self._wait_for_response(
                 [SetAndGetSystemTimeResponse.COMMAND], 3.0
@@ -767,6 +772,8 @@ class Communicator:
         self.running = False
         self.evses: Dict[str, EVSE] = {}
         self.callbacks: Dict[str, Callable] = {}
+        # Serials that still need one clock write after the integration starts.
+        self.startup_clock_sync: set[str] = set()
         self._periodic_task: Optional[asyncio.Task] = None
         self._listen_task: Optional[asyncio.Task] = None
     
@@ -896,7 +903,7 @@ class Communicator:
             await self._handle_status(evse, datagram)
         elif isinstance(datagram, SingleACChargingStatusPublicAuto):
             await self._handle_charging_status(evse, datagram)
-        elif isinstance(datagram, CurrentChargeRecord):
+        elif isinstance(datagram, (CurrentChargeRecord, UploadLocalChargeRecord)):
             await self._handle_charge_record(evse, datagram)
         elif isinstance(datagram, Heading):
             # Real EVSEs (capture) send Heading → App; we must ack with HeadingResponse
@@ -1033,11 +1040,33 @@ class Communicator:
         await evse.send_datagram(response)
         await self._notify_callbacks('evse_charge_status_changed', evse)
     
-    async def _handle_charge_record(self, evse: EVSE, datagram: CurrentChargeRecord):
-        """Handle a charge record"""
+    async def _ack_charge_record(self, evse: EVSE, datagram) -> None:
+        """Acknowledge 0x0009/0x000A so the charger stops replaying the record.
+
+        The charger keeps the session in its own 300-record history. The
+        official app only lists records it acknowledged itself, so a session
+        Home Assistant sees first disappears from that app's history.
+        """
+        raw = getattr(datagram, "charge_id_raw", b"") or b""
+        if len(raw) != 16 or not evse.password:
+            return
+        if isinstance(datagram, UploadLocalChargeRecord):
+            ack = UploadLocalChargeRecordResponse()
+        else:
+            ack = ChargeRecordAck()
+        ack.charge_id_raw = raw
+        ack.set_device_serial(evse.info.serial)
+        ack.set_device_password(evse.password)
+        await evse.send_datagram(ack)
+
+    async def _handle_charge_record(self, evse: EVSE, datagram):
+        """Handle a charge record. Replays (0x000A) are acked and not applied."""
+        if isinstance(datagram, UploadLocalChargeRecord):
+            await self._ack_charge_record(evse, datagram)
+            return
         if not evse.current_charge:
             evse.current_charge = EVSECurrentCharge()
-        
+
         evse.current_charge.port = datagram.line_id
         evse.current_charge.charge_id = datagram.charge_id
         evse.current_charge.start_type = datagram.start_type
@@ -1053,6 +1082,7 @@ class Communicator:
         evse.current_charge.fee_type = datagram.fee_type
         evse.current_charge.charge_fee = datagram.charge_fee
         await self._notify_callbacks('evse_charge_changed', evse)
+        await self._ack_charge_record(evse, datagram)
     
     async def _handle_heading(self, evse: EVSE, datagram: Heading):
         """EVSE → App keepalive (observed on real hardware). Ack with HeadingResponse."""

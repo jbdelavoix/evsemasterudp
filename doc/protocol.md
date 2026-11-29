@@ -101,10 +101,11 @@ app and this integration at the same time makes SET/GET flaky (phone may echo
 | `0x0006` | SingleACChargingStatusResponse | App→EVSE | Ack |
 | `0x8007` / `0x0007` | ChargeStart / Response | App↔EVSE | Start (optional reservation fields) |
 | `0x8008` / `0x0008` | ChargeStop / Response | App↔EVSE | Stop |
-| `0x0009` | CurrentChargeRecord | EVSE→App | Session / record update |
-| `0x8009` | RequestChargeStatusRecord | App→EVSE | History request |
-| `0x000A` | UploadLocalChargeRecord | EVSE→App | Local record upload |
-| `0x800D` | CurrentChargeRecordResponse | App→EVSE | Ack |
+| `0x0009` | CurrentChargeRecord | EVSE→App | Finished session; ack with `0x8009` |
+| `0x8009` | ChargeRecordAck | App→EVSE | `01` + 16 raw charge-id bytes + `01` |
+| `0x000A` | UploadLocalChargeRecord | EVSE→App | Replay until acked with `0x800A` |
+| `0x800A` | UploadLocalChargeRecordResponse | App→EVSE | Same payload as `0x8009` |
+| `0x800D` | Status request | App→EVSE | On-demand status, not a record ack |
 
 ### 3.3 Configuration (validated)
 

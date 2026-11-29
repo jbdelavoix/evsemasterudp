@@ -246,6 +246,14 @@ class EVSEEnergySensor(EVSEBaseSensor):
         self._attr_icon = "mdi:counter"
 
     @property
+    def available(self) -> bool:
+        # Keep the last lifetime total when the UDP session drops. Stay
+        # unknown until the first status packet, when total_kwh is still None.
+        if not super(EVSEBaseSensor, self).available:
+            return False
+        return self.evse_data.get("total_kwh") is not None
+
+    @property
     def native_value(self) -> float | None:
         value = self.evse_data.get("total_kwh")
         return value if value is not None else None

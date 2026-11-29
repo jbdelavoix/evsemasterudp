@@ -477,14 +477,18 @@ class CurrentChargeRecord(Datagram):
         self.log_charge_data_kwh: list = []
         self.log_charge_data_charge_fee: list = []
         self.log_charge_data_service_fee: list = []
-    
+        self.charge_id_raw: bytes = b""
+
     def pack_payload(self) -> bytes:
         return b''
     
     def unpack_payload(self, buffer: bytes) -> None:
+        self.charge_id_raw = b""
+        if len(buffer) >= 49:
+            self.charge_id_raw = bytes(buffer[33:49])
         if len(buffer) < 97:
             return
-            
+
         self.line_id = buffer[0]
         self.start_user_id = read_string(buffer, 1, 16)
         self.end_user_id = read_string(buffer, 17, 16)
@@ -530,16 +534,41 @@ class CurrentChargeRecord(Datagram):
             for i in range(0, 96, 2):
                 self.log_charge_data_service_fee.append(struct.unpack('>H', buffer[348 + i:350 + i])[0])
 
-@register_datagram
-class RequestChargeStatusRecord(Datagram):
-    """0x8009 (32777) - Request history (App → EVSE)"""
-    COMMAND = 32777
-    
+def charge_record_ack_payload(charge_id_raw: bytes) -> bytes:
+    """Ack a 0x0009/0x000A record: constant 1, 16 raw charge-id bytes, constant 1."""
+    raw = bytes(charge_id_raw or b"")[:16]
+    if len(raw) < 16:
+        raw = raw + bytes(16 - len(raw))
+    return bytes([1]) + raw + bytes([1])
+
+
+class _ChargeRecordAck(Datagram):
+    """Shared payload for the two charge-record acknowledgements."""
+
+    def __init__(self):
+        super().__init__()
+        self.charge_id_raw = b""
+
     def pack_payload(self) -> bytes:
-        return b''
-    
+        return charge_record_ack_payload(self.charge_id_raw)
+
     def unpack_payload(self, buffer: bytes) -> None:
-        pass
+        if len(buffer) >= 17:
+            self.charge_id_raw = bytes(buffer[1:17])
+
+
+@register_datagram
+class ChargeRecordAck(_ChargeRecordAck):
+    """0x8009 - Acknowledge the current charge record (App → EVSE)."""
+
+    COMMAND = 0x8009
+
+
+@register_datagram
+class UploadLocalChargeRecordResponse(_ChargeRecordAck):
+    """0x800A - Acknowledge a replayed local charge record (App → EVSE)."""
+
+    COMMAND = 0x800A
 
 @register_datagram
 class RequestStatusRecord(Datagram):
@@ -650,15 +679,19 @@ class UploadLocalChargeRecord(Datagram):
         return b''  # App does not generate this message
     
     def unpack_payload(self, buffer: bytes) -> None:
-        pass  # Simplified processing
+        CurrentChargeRecord.unpack_payload(self, buffer)
 
 @register_datagram
 class CurrentChargeRecordResponse(Datagram):
-    """0x800d (32781) - Current charge record response (App → EVSE)"""
+    """0x800D (32781) - On-demand status request, not a charge-record ack.
+
+    The charge-record acknowledgements are ``ChargeRecordAck`` (0x8009) and
+    ``UploadLocalChargeRecordResponse`` (0x800A).
+    """
     COMMAND = 32781
     
     def pack_payload(self) -> bytes:
-        return b'\x00'  # Simple acknowledgment
+        return b''
     
     def unpack_payload(self, buffer: bytes) -> None:
         pass

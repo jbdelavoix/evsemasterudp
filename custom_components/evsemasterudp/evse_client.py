@@ -22,6 +22,7 @@ class EVSEClient:
         self._fast_change_protection: Dict[str, int] = {}  # serial -> minutes
         self._last_charge_change: Dict[str, datetime] = {}  # serial -> timestamp
         self._passwords: Dict[str, str] = {}  # serial -> password for reconnect
+        self._clock_tz = None
 
     async def start(self):
         """Start the UDP client"""
@@ -48,6 +49,8 @@ class EVSEClient:
         # Attach stored credentials so communicator can re-login after rediscovery.
         if not evse.password and evse.info.serial in self._passwords:
             evse.password = self._passwords[evse.info.serial]
+        if self._clock_tz is not None:
+            evse.clock_tz = self._clock_tz
         evse_data = self._evse_to_dict(evse)
         for callback in self.callbacks.values():
             try:
@@ -192,6 +195,12 @@ class EVSEClient:
             result[serial] = self._evse_to_dict(evse)
         return result
 
+    def set_time_zone(self, tz) -> None:
+        """Wall-clock zone used when writing the charger clock. Home Assistant's zone."""
+        self._clock_tz = tz
+        for evse in self.communicator.get_all_evses().values():
+            evse.clock_tz = tz
+
     def remember_password(self, serial: str, password: str) -> None:
         """Store credentials for rediscovery / background re-login."""
         self._passwords[serial] = password
@@ -206,6 +215,8 @@ class EVSEClient:
         if not evse:
             _LOGGER.error(f"EVSE {serial} not found")
             return False
+        if self._clock_tz is not None:
+            evse.clock_tz = self._clock_tz
         return await evse.login(password)
     async def start_charging(
         self, serial: str, amps: int = None, single_phase: bool = False
@@ -336,6 +347,8 @@ class EVSEClient:
         if not evse:
             _LOGGER.error(f"EVSE {serial} not found")
             return False
+        if self._clock_tz is not None:
+            evse.clock_tz = self._clock_tz
         return await evse.sync_time()
 
     async def set_fast_change_protection(self, serial: str, minutes: int) -> None:

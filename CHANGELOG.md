@@ -2,6 +2,13 @@
 
 All notable changes to this project are documented in this file.
 
+## [3.2.0] - 2026-11-30
+
+### Fixed
+- Finished sessions are acknowledged (`0x0009` / `0x000A`). The charger stops replaying them. It still keeps the record; the official app's history only lists sessions that app acknowledged itself.
+- The charger clock is written with Home Assistant's time zone once when the integration starts, from the sync button, and once a few seconds after the next daylight-saving change in that zone. Rebuilding the UDP session does not write it again.
+- The lifetime energy sensor keeps its last value when the UDP session drops. It stays unknown until the first status packet.
+
 ## [3.1.2] - 2026-11-29
 
 ### Fixed
